@@ -1,12 +1,12 @@
 import torch
 import torch.nn as nn
 from einops import rearrange, repeat
-from leap.core.anchor_sampler import get_anchors
-from leap.core.cotracker.blocks import (BasicEncoder, CorrBlock,
+from main.leap.core.anchor_sampler import get_anchors
+from main.leap.core.cotracker.blocks import (BasicEncoder, CorrBlock,
                                         MotionLabelBlock, UpdateFormer)
-from leap.core.embeddings import (get_1d_sincos_pos_embed_from_grid,
+from main.leap.core.embeddings import (get_1d_sincos_pos_embed_from_grid,
                                   get_2d_embedding, get_2d_sincos_pos_embed)
-from leap.core.model_utils import bilinear_sample2d, meshgrid2d, smart_cat
+from main.leap.core.model_utils import bilinear_sample2d, meshgrid2d, smart_cat
 
 torch.manual_seed(0)
 
@@ -122,23 +122,32 @@ class LeapKernel(nn.Module):
         if "anchor_aug" in cfg:
             self.anchor_aug = cfg.anchor_aug
         else:
-            self.anchor_aug = None
+            self.anchor_aug = None#默认进入这个条件！
 
         self.kernel_from_delta = True
         if "kernel_from_delta" in self.cfg:
             self.kernel_from_delta = self.cfg.kernel_from_delta
 
         self.interp_shape = (384, 512)
+        #默认值是256
         self.hidden_dim = self.cfg.hidden_dim if "hidden_dim" in self.cfg else 256
+        #默认值是128
         self.latent_dim = self.cfg.latent_dim if "latent_dim" in self.cfg else 128
+        #默认值是4
         self.corr_levels = self.cfg.corr_levels if "corr_levels" in self.cfg else 4
+        #默认值是3
         self.corr_radius = self.cfg.corr_radius if "corr_radius" in self.cfg else 3
-
+        #默认值是true
         self.add_space_attn = self.cfg.add_space_attn  # default: True
+
+        # BasicEncoder 这个函数（类）来自于本仓库的文件  leap.core.cotracker.blocks
+        #  BasicEncoder 是一个pytorch module
         self.fnet = BasicEncoder(
             output_dim=self.latent_dim, norm_fn="instance", dropout=0, stride=stride
         )
 
+        # UpdateFormer 这个函数（类）来自于本仓库的文件  leap.core.cotracker.blocks
+        #  UpdateFormer 是一个pytorch module
         self.updateformer = UpdateFormer(
             space_depth=self.cfg.space_depth,
             time_depth=self.cfg.time_depth,
@@ -150,9 +159,17 @@ class LeapKernel(nn.Module):
             add_space_attn=self.cfg.add_space_attn,
         )
 
+        #这个是作者自己定义的模型
         self.kernel_block = KernelBlock(cfg=self.cfg)
 
         self.norm = nn.GroupNorm(1, self.latent_dim)
+
+        # ffeat_updater 是一个用于更新特征（feature）的简单的前馈神经网络模块。
+        # 组件说明如下：
+        # - nn.Linear(self.latent_dim, self.latent_dim)：这是一个全连接线性层，将输入的特征维度 self.latent_dim 映射到同样的维度，常用于特征空间的线性变换或自适应。
+        # - nn.GELU()：GELU（Gaussian Error Linear Unit，高斯误差线性单元）是一种流行的非线性激活函数，常用于transformer等现代神经网络结构中，比传统的ReLU对输入的处理更加平滑，有助于提升训练效果。
+        # - nn.Sequential(...)：将若干个子层（这里是线性层和GELU激活）顺序组合成一个网络模块。
+        # 简单来说，这段代码构建了一个“先线性变换，再施加GELU激活”的特征更新器，用于对提取到的特征嵌入进行非线性加工和信息整合，为后续的跟踪或特征预测提供更丰富的表达能力。
         self.ffeat_updater = nn.Sequential(
             nn.Linear(self.latent_dim, self.latent_dim),
             nn.GELU(),
@@ -161,19 +178,34 @@ class LeapKernel(nn.Module):
             nn.Linear(self.latent_dim, 1),
         )
 
+        
+        # nn.ModuleList 是 PyTorch 提供的一个特殊容器，专门用于存放一系列子模块（通常用于多分支结构或需要批量访问的场景）。
+        # 它的作用和 nn.Sequential 不同，nn.Sequential 是将各层按顺序“串联”起来；而 nn.ModuleList 只是把子网络（模块）“统一注册到当前大模型下面”，
+        # 并不自动组装forward顺序，通常是你在forward里用循环等方式显式调用每一个子模块。
+        # ModuleList 的主要意义：
+        # - 参数注册：确保里面每个单独的module都能被识别为模型参数、自动加入到优化器之中。
+        # - 便于索引和遍历：你可以像list一样按照索引访问里面的子层，在复杂结构或多分支场景极为常用。
+        # - 管理结构灵活：可以用于实现“多头输出”“多维分开预测”等结构。
         self.var_predictors = nn.ModuleList(
             [
                 nn.Sequential(
                     nn.Linear(self.latent_dim, self.latent_dim),
                     nn.Softplus(),
                 )
-                for _ in range(2)  # for (x,y) dimension
+                # 这里的 for _ in range(2) 是一种常用于需要生成指定数量对象但不关心每个对象索引的写法。
+                # "_" 是 Python 惯用的“匿名变量”，表示我们并不打算使用循环变量，只是单纯循环2次。
+                # 因为我们需要分别对 x 和 y 两个维度各预测一个分支的方差预测网络，所以遍历2次，分别为每一维度生成一个 nn.Sequential 模块。
+                # 为什么 for 写在下面？因为这是 Python 列表推导式(List Comprehension)的语法要求：
+                # 必须先写表达式（即生成的每个元素），然后在其后面写 for 循环（用于多次生成），也可以加条件 if。
+                # 比如 [f(x) for x in range(2)]，必须是这样顺序；不能把 for 放到前面。
+                # nn.ModuleList([... for _ in range(2)]) 也是遵循这种语法，把每个 Sequential 放到列表里。
+                for _ in range(2)
             ]
         )
 
         # predict dynamic track
         if "motion_label_block" in self.cfg:
-            self.motion_label_block = MotionLabelBlock(cfg=self.cfg, S=self.S)
+            self.motion_label_block = MotionLabelBlock(cfg=self.cfg, S=self.S)#默认进入这个条件，MotionLabelBlock来自于cotracker  block.py文件
         else:
             self.motion_label_block = None
 
@@ -317,6 +349,7 @@ class LeapKernel(nn.Module):
 
         return coord_predictions, vars_predictions, vis_e, dynamic_e, feat_init
 
+    #LeapKernel forward函数
     def forward(self, rgbs, queries, iters=4, feat_init=None, is_train=False):
         B, T, C, H, W = rgbs.shape
         B, N, __ = queries.shape
@@ -379,7 +412,7 @@ class LeapKernel(nn.Module):
             rgbs_ = rgbs_seq.reshape(B * S, C, H, W)
 
             if fmaps_ is None:
-                fmaps_ = self.fnet(rgbs_)
+                fmaps_ = self.fnet(rgbs_)#整个代码就这里使用了fnet网络，本质上是BasicEncoder
             else:
                 fmaps_ = torch.cat(
                     [fmaps_[self.S // 2 :], self.fnet(rgbs_[self.S // 2 :])], dim=0

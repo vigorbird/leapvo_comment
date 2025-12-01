@@ -77,7 +77,8 @@ def sintel_stream(imagedir, calib_root, stride, skip=0):
 def dataset_stream(imagedir, calib, stride, skip=0, mode="replica"):
     """image generator"""
 
-    calib = np.loadtxt(calib, delimiter=" ")
+    calib = np.loadtxt(calib, delimiter=" ")#读取进来的标定参数，[]
+    # 这里的 :4 表示取 calib 数组的前四个元素，即 fx, fy, cx, cy = calib[0], calib[1], calib[2], calib[3]
     fx, fy, cx, cy = calib[:4]
 
     K = np.eye(3)
@@ -86,6 +87,7 @@ def dataset_stream(imagedir, calib, stride, skip=0, mode="replica"):
     K[1, 1] = fy
     K[1, 2] = cy
 
+    #将图像进行按照顺序进行排序
     img_exts = ["*.png", "*.jpeg", "*.jpg"]
     image_list = sorted(chain.from_iterable(Path(imagedir).glob(e) for e in img_exts))[
         skip::stride
@@ -94,12 +96,13 @@ def dataset_stream(imagedir, calib, stride, skip=0, mode="replica"):
     print("imagedir", imagedir)
     print("image_list", image_list[:5])
     # for replica
-    if mode == "replica":
+    if mode == "replica":#默认不进入这个条件
         image_list = sorted(
             image_list,
             key=lambda x: int(str(x).split("/")[-1].split(".")[0].split("_")[-1]),
         )
 
+    #遍历所有的图像
     for t, imfile in enumerate(image_list):
         image = cv2.imread(str(imfile))
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
@@ -114,8 +117,13 @@ def dataset_stream(imagedir, calib, stride, skip=0, mode="replica"):
             intrinsics = np.array([fx, fy, cx, cy])
 
         h, w, _ = image.shape
+        # 这行代码的作用是裁剪图像的高和宽，使其均为16的整数倍（去掉不能被16整除的边界部分），
+        # 这样可以保证后续涉及到图像分块、卷积等操作时不会出现越界或shape不兼容问题。
         image = image[: h - h % 16, : w - w % 16]
 
+        # yield 的作用是用于生成一个生成器(generator)函数，在每次调用生成器的 __next__() 方法（或 for 循环遍历时）时，
+        # 返回一个带有当前帧编号 t、图像 image 和相机内参 intrinsics 的三元组。
+        # 这样不会一次性把所有图片都加载进内存，而是每次需要时才逐步加载和处理，提高内存效率。
         yield (t, image, intrinsics)
 
     yield (-1, image, intrinsics)

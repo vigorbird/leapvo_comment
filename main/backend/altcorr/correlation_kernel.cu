@@ -1,5 +1,5 @@
-#include <torch/extension.h>
-#include <THC/THCAtomics.cuh>
+#include <torch/extension.h> //pytorch的头文件
+#include <THC/THCAtomics.cuh> // PyTorch 早期 CUDA 后端里（THC 库）自带的头文件，不是来自独立的第三方项目。TH/THC 是 Torch7 时代遗留的 CPU/GPU 张量实现，后来被集成到 PyTorch 的源码中，它主要提供了一些兼容旧显卡架构的原子操作实现（如原子加法等），
 #include <vector>
 #include <iostream>
 

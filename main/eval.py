@@ -21,8 +21,8 @@ def main(cfg: DictConfig):
     imagedir, calib, stride, skip = (
         cfg.data.imagedir,
         cfg.data.calib,
-        cfg.data.stride,
-        cfg.data.skip,
+        cfg.data.stride,  # stride 表示帧间隔采样的步长，比如stride=2时每隔1帧采样一次
+        cfg.data.skip,   # skip参数用于跳过指定数量的前置帧（或数据样本），例如 skip=5 时处理从第6帧开始的数据
     )
 
     if os.path.isdir(imagedir):
@@ -42,16 +42,21 @@ def main(cfg: DictConfig):
         if t < 0:
             break
 
-        image_list.append(image)
-        intrinsics_list.append(intrinsics)
-        image = torch.from_numpy(image).permute(2, 0, 1).cuda()
+        image_list.append(image)#好像没有用到这个变量
+        intrinsics_list.append(intrinsics)#好像没有用到这个变量
+        # 将原本以numpy数组形式存储的图像数据（默认shape为HWC，即[高度, 宽度, 通道]）
+        # 首先转换为torch张量（torch.from_numpy），
+        # 然后通过permute(2, 0, 1)将通道维（即通常为RGB的3个通道）移到第一个维度，使图像变为CHW格式（[通道, 高度, 宽度]），
+        # 最后调用.cuda()将张量数据拷贝到GPU上，以加速之后的神经网络处理。
+        #返回的image数据是一个tensor,大小是[3, 432, 1024]
+        image = torch.from_numpy(image).permute(2, 0, 1).cuda()#注意这里的图像已经在gpu中了！
         intrinsics = torch.from_numpy(intrinsics).cuda()
 
         # initialization
         if slam is None:
-            slam = LEAPVO(cfg, ht=image.shape[1], wd=image.shape[2])
+            slam = LEAPVO(cfg, ht=image.shape[1], wd=image.shape[2])#LEAPVO 读取模型文件，设置超参等操作
 
-        slam(t, image, intrinsics)
+        slam(t, image, intrinsics)#搜索 def __call__(self, tstamp, image, intrinsics):
 
     pred_traj = slam.terminate()
 
